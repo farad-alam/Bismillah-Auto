@@ -24,3 +24,9 @@ dist-ssr
 *.sw?
 .env
 .next
+
+.next/
+.local-data.json
+tsconfig.tsbuildinfo
+public/robots.txt
+public/sitemap.xml

@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
+import { isAdmin } from '../../lib/auth';
 
 export async function POST(request: Request) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   const apiKey = process.env.IMAGEBB_API_KEY;
   if (!apiKey) {
     return NextResponse.json({ error: 'ImageBB API key not configured' }, { status: 500 });

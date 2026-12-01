@@ -1,54 +1,61 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
+import { isAdmin } from '../../lib/auth';
+import { newId, readCollection, writeCollection } from '../../lib/store';
+import type { Product } from '../../lib/types';
 
-export interface UploadedProduct {
-  id: string;
-  name: string;
-  imageUrl: string;
-  createdAt: string;
-}
+export const dynamic = 'force-dynamic';
 
-const productsFile = path.join(process.cwd(), 'data', 'products.json');
+const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-function readProducts(): UploadedProduct[] {
-  try {
-    if (!fs.existsSync(productsFile)) return [];
-    return JSON.parse(fs.readFileSync(productsFile, 'utf-8'));
-  } catch {
-    return [];
-  }
-}
-
-function writeProducts(products: UploadedProduct[]) {
-  fs.mkdirSync(path.dirname(productsFile), { recursive: true });
-  fs.writeFileSync(productsFile, JSON.stringify(products, null, 2));
+function clean(input: unknown): Omit<Product, 'id' | 'createdAt'> | null {
+  const body = (input ?? {}) as Record<string, unknown>;
+  const name = String(body.name ?? '').trim();
+  if (!name) return null;
+  return {
+    name,
+    brand: String(body.brand ?? '').trim(),
+    categoryId: String(body.categoryId ?? ''),
+    price: Math.max(0, Number(body.price) || 0),
+    originalPrice: Math.max(0, Number(body.originalPrice) || 0),
+    warranty: String(body.warranty ?? '').trim(),
+    description: String(body.description ?? '').trim(),
+    images: Array.isArray(body.images) ? body.images.map(String).filter(Boolean) : [],
+    visible: body.visible !== false,
+  };
 }
 
 export async function GET() {
-  return NextResponse.json(readProducts());
+  const products = await readCollection('products');
+  return NextResponse.json(await isAdmin() ? products : products.filter((p) => p.visible));
 }
 
 export async function POST(request: Request) {
+  if (!(await isAdmin())) return unauthorized();
+  const data = clean(await request.json());
+  if (!data) return NextResponse.json({ error: 'Product name is required' }, { status: 400 });
+  const products = await readCollection('products');
+  const product: Product = { ...data, id: newId(), createdAt: new Date().toISOString() };
+  await writeCollection('products', [...products, product]);
+  return NextResponse.json(product, { status: 201 });
+}
+
+export async function PUT(request: Request) {
+  if (!(await isAdmin())) return unauthorized();
   const body = await request.json();
-  if (!body.imageUrl) {
-    return NextResponse.json({ error: 'imageUrl is required' }, { status: 400 });
-  }
-  const products = readProducts();
-  const newProduct: UploadedProduct = {
-    id: Date.now().toString(),
-    name: body.name?.trim() || '',
-    imageUrl: body.imageUrl,
-    createdAt: new Date().toISOString(),
-  };
-  products.push(newProduct);
-  writeProducts(products);
-  return NextResponse.json(newProduct, { status: 201 });
+  const data = clean(body);
+  if (!data) return NextResponse.json({ error: 'Product name is required' }, { status: 400 });
+  const products = await readCollection('products');
+  const idx = products.findIndex((p) => p.id === body.id);
+  if (idx === -1) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  products[idx] = { ...products[idx], ...data };
+  await writeCollection('products', products);
+  return NextResponse.json(products[idx]);
 }
 
 export async function DELETE(request: Request) {
+  if (!(await isAdmin())) return unauthorized();
   const { id } = await request.json();
-  const products = readProducts().filter((p) => p.id !== id);
-  writeProducts(products);
+  const products = await readCollection('products');
+  await writeCollection('products', products.filter((p) => p.id !== id));
   return NextResponse.json({ success: true });
 }

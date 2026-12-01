@@ -1,298 +1,461 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getYouTubeId, type Category, type Product, type Video } from '../lib/types';
 
-interface UploadedProduct {
-  id: string;
-  name: string;
-  imageUrl: string;
-  createdAt: string;
+type Tab = 'products' | 'categories' | 'videos';
+
+const input =
+  'w-full border border-gray-200 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A7E7E]/40';
+const primaryBtn =
+  'bg-[#0A7E7E] text-white font-semibold px-5 py-2.5 rounded-lg hover:bg-[#0A7E7E]/90 disabled:opacity-60 transition-colors text-sm';
+const ghostBtn =
+  'border border-gray-200 text-gray-700 font-medium px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors text-sm';
+const card = 'bg-white rounded-2xl shadow-sm border border-gray-100 p-6';
+
+async function api(url: string, method: string, body?: unknown) {
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
 }
 
-const ADMIN_EMAIL = 'admin@bismillah.com';
-const ADMIN_PASSWORD = 'admin@123';
-const SESSION_KEY = 'ba_admin_session';
-
 export default function DashboardPage() {
+  const [checking, setChecking] = useState(true);
   const [loggedIn, setLoggedIn] = useState(false);
-  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [tab, setTab] = useState<Tab>('products');
 
-  const [products, setProducts] = useState<UploadedProduct[]>([]);
-  const [name, setName] = useState('');
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState('');
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [videos, setVideos] = useState<Video[]>([]);
 
-  useEffect(() => {
-    if (sessionStorage.getItem(SESSION_KEY) === 'true') setLoggedIn(true);
+  const load = useCallback(async () => {
+    const [p, c, v] = await Promise.all([
+      api('/api/products', 'GET'),
+      api('/api/categories', 'GET'),
+      api('/api/videos', 'GET'),
+    ]);
+    setProducts(p);
+    setCategories(c);
+    setVideos(v);
   }, []);
 
   useEffect(() => {
-    if (loggedIn) fetchProducts();
-  }, [loggedIn]);
+    fetch('/api/admin/session')
+      .then((r) => r.json())
+      .then((d) => setLoggedIn(!!d.loggedIn))
+      .finally(() => setChecking(false));
+  }, []);
 
-  async function fetchProducts() {
-    const res = await fetch('/api/products');
-    setProducts(await res.json());
-  }
+  useEffect(() => {
+    if (loggedIn) load().catch(() => {});
+  }, [loggedIn, load]);
 
-  function handleLogin(e: React.FormEvent) {
+  async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
-    if (email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
-      sessionStorage.setItem(SESSION_KEY, 'true');
-      setLoggedIn(true);
-      setLoginError('');
-    } else {
-      setLoginError('Invalid email or password.');
-    }
-  }
-
-  function handleLogout() {
-    sessionStorage.removeItem(SESSION_KEY);
-    setLoggedIn(false);
-    setEmail('');
-    setPassword('');
-  }
-
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0] ?? null;
-    setImageFile(file);
-    setPreview(file ? URL.createObjectURL(file) : null);
-    setUploadError('');
-  }
-
-  async function handleAddProduct(e: React.FormEvent) {
-    e.preventDefault();
-    if (!imageFile) { setUploadError('Please select an image.'); return; }
-    setUploading(true);
-    setUploadError('');
-
     try {
-      // Upload image to ImageBB via our API route
-      const form = new FormData();
-      form.append('image', imageFile);
-      const uploadRes = await fetch('/api/upload', { method: 'POST', body: form });
-      const uploadData = await uploadRes.json();
-      if (!uploadRes.ok) throw new Error(uploadData.error || 'Upload failed');
-
-      // Save product
-      const saveRes = await fetch('/api/products', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, imageUrl: uploadData.url }),
-      });
-      if (!saveRes.ok) throw new Error('Failed to save product');
-
-      // Reset form
-      setName('');
-      setImageFile(null);
-      setPreview(null);
-      if (fileRef.current) fileRef.current.value = '';
-      await fetchProducts();
-    } catch (err: unknown) {
-      setUploadError(err instanceof Error ? err.message : 'Something went wrong');
-    } finally {
-      setUploading(false);
+      await api('/api/admin/login', 'POST', { password });
+      setLoginError('');
+      setPassword('');
+      setLoggedIn(true);
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Login failed');
     }
   }
 
-  async function handleDelete(id: string) {
-    await fetch('/api/products', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
-    });
-    await fetchProducts();
+  async function handleLogout() {
+    await api('/api/admin/logout', 'POST');
+    setLoggedIn(false);
   }
+
+  if (checking) return <div className="min-h-screen bg-slate-50" />;
 
   if (!loggedIn) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
         <div className="bg-white rounded-2xl shadow-lg p-8 w-full max-w-md">
           <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-14 h-14 bg-[#0A7E7E]/10 rounded-2xl mb-4">
-              <svg className="w-7 h-7 text-[#0A7E7E]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-              </svg>
-            </div>
             <h1 className="text-2xl font-bold text-gray-900">Admin Login</h1>
             <p className="text-gray-500 text-sm mt-1">Bismillah Auto Dashboard</p>
           </div>
-
           <form onSubmit={handleLogin} className="space-y-5">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full border border-gray-200 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A7E7E]/40"
-                placeholder="admin@bismillah.com"
-                required
-              />
-            </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full border border-gray-200 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A7E7E]/40"
+                className={input}
                 placeholder="••••••••"
                 required
               />
             </div>
-            {loginError && (
-              <p className="text-red-500 text-sm">{loginError}</p>
-            )}
-            <button
-              type="submit"
-              className="w-full bg-[#0A7E7E] text-white font-semibold py-2.5 rounded-lg hover:bg-[#0A7E7E]/90 transition-colors"
-            >
-              Sign In
-            </button>
+            {loginError && <p className="text-red-500 text-sm">{loginError}</p>}
+            <button type="submit" className={`w-full ${primaryBtn}`}>Sign In</button>
           </form>
         </div>
       </div>
     );
   }
 
+  const tabs: { id: Tab; label: string; count: number }[] = [
+    { id: 'products', label: 'Products', count: products.length },
+    { id: 'categories', label: 'Categories', count: categories.length },
+    { id: 'videos', label: 'YouTube Videos', count: videos.length },
+  ];
+
   return (
     <div className="min-h-screen bg-slate-50">
-      {/* Header */}
       <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Bismillah Auto</h1>
-          <p className="text-xs text-gray-500">Product Dashboard</p>
+          <p className="text-xs text-gray-500">Admin Dashboard</p>
         </div>
-        <button
-          onClick={handleLogout}
-          className="flex items-center gap-2 text-sm text-gray-600 hover:text-gray-900 border border-gray-200 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-          </svg>
-          Logout
-        </button>
+        <div className="flex gap-2">
+          <a href="/product" target="_blank" className={ghostBtn}>View site</a>
+          <button onClick={handleLogout} className={ghostBtn}>Logout</button>
+        </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-10">
-        {/* Add Product */}
-        <section className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-          <h2 className="text-lg font-bold text-gray-900 mb-6">Add New Product</h2>
-          <form onSubmit={handleAddProduct} className="space-y-5">
-            {/* Image picker */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Product Image</label>
-              <div
-                onClick={() => fileRef.current?.click()}
-                className="border-2 border-dashed border-gray-200 rounded-xl p-6 text-center cursor-pointer hover:border-[#0A7E7E]/50 transition-colors"
-              >
-                {preview ? (
-                  <img src={preview} alt="Preview" className="h-40 object-contain mx-auto rounded-lg" />
-                ) : (
-                  <div className="text-gray-400 space-y-2">
-                    <svg className="w-10 h-10 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                    </svg>
-                    <p className="text-sm">Click to select an image</p>
-                    <p className="text-xs">PNG, JPG, WEBP supported</p>
-                  </div>
-                )}
-              </div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </div>
-
-            {/* Name (optional) */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Product Name <span className="text-gray-400 font-normal">(optional)</span>
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full border border-gray-200 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0A7E7E]/40"
-                placeholder="e.g. GPS Tracker v5.0"
-              />
-            </div>
-
-            {uploadError && <p className="text-red-500 text-sm">{uploadError}</p>}
-
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className="flex flex-wrap gap-2">
+          {tabs.map((t) => (
             <button
-              type="submit"
-              disabled={uploading}
-              className="flex items-center gap-2 bg-[#0A7E7E] text-white font-semibold px-6 py-2.5 rounded-lg hover:bg-[#0A7E7E]/90 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`px-5 py-2 rounded-full text-sm font-medium transition-colors ${
+                tab === t.id ? 'bg-[#0A7E7E] text-white' : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'
+              }`}
             >
-              {uploading ? (
-                <>
-                  <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                  </svg>
-                  Uploading…
-                </>
-              ) : (
-                <>
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                  </svg>
-                  Add Product
-                </>
-              )}
+              {t.label} <span className="opacity-70">({t.count})</span>
             </button>
-          </form>
-        </section>
+          ))}
+        </div>
 
-        {/* Product List */}
-        <section>
-          <h2 className="text-lg font-bold text-gray-900 mb-4">
-            Uploaded Products
-            <span className="ml-2 text-sm font-normal text-gray-400">({products.length})</span>
-          </h2>
-
-          {products.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-gray-100 p-12 text-center text-gray-400">
-              <svg className="w-12 h-12 mx-auto mb-3 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10" />
-              </svg>
-              <p className="text-sm">No products added yet.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {products.map((p) => (
-                <div key={p.id} className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm">
-                  <img src={p.imageUrl} alt={p.name || 'Product'} className="w-full h-44 object-cover" />
-                  <div className="p-4 flex items-center justify-between gap-3">
-                    <p className="font-medium text-gray-900 text-sm truncate">
-                      {p.name || <span className="text-gray-400 italic">Unnamed product</span>}
-                    </p>
-                    <button
-                      onClick={() => handleDelete(p.id)}
-                      className="shrink-0 text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
-                      title="Delete product"
-                    >
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+        {tab === 'products' && <ProductsTab products={products} categories={categories} reload={load} />}
+        {tab === 'categories' && <CategoriesTab categories={categories} products={products} reload={load} />}
+        {tab === 'videos' && <VideosTab videos={videos} reload={load} />}
       </main>
     </div>
+  );
+}
+
+/* ---------------- Products ---------------- */
+
+const emptyProduct = {
+  name: '', brand: '', categoryId: '', price: '', originalPrice: '', warranty: '',
+  description: '', images: [] as string[], visible: true,
+};
+
+function ProductsTab({ products, categories, reload }: { products: Product[]; categories: Category[]; reload: () => Promise<void> }) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState({ ...emptyProduct });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  function startEdit(p: Product) {
+    setEditingId(p.id);
+    setForm({
+      name: p.name, brand: p.brand, categoryId: p.categoryId, price: String(p.price),
+      originalPrice: String(p.originalPrice), warranty: p.warranty, description: p.description,
+      images: p.images, visible: p.visible,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function reset() {
+    setEditingId(null);
+    setForm({ ...emptyProduct });
+    setError('');
+  }
+
+  async function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    if (!files.length) return;
+    setBusy(true);
+    setError('');
+    try {
+      const urls: string[] = [];
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append('image', file);
+        const res = await fetch('/api/upload', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Image upload failed');
+        urls.push(data.url);
+      }
+      setForm((f) => ({ ...f, images: [...f.images, ...urls] }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const payload = { ...form, price: Number(form.price) || 0, originalPrice: Number(form.originalPrice) || 0 };
+      if (editingId) await api('/api/products', 'PUT', { ...payload, id: editingId });
+      else await api('/api/products', 'POST', payload);
+      reset();
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Save failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(p: Product) {
+    if (!confirm(`Delete "${p.name}"? This cannot be undone.`)) return;
+    await api('/api/products', 'DELETE', { id: p.id });
+    await reload();
+  }
+
+  const set = (k: keyof typeof emptyProduct) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  return (
+    <>
+      <section className={card}>
+        <h2 className="text-lg font-bold text-gray-900 mb-6">{editingId ? 'Edit Product' : 'Add New Product'}</h2>
+        <form onSubmit={submit} className="space-y-5">
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+              <input className={input} value={form.name} onChange={set('name')} required placeholder="e.g. Nozor GPS Tracker" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Brand / Company</label>
+              <input className={input} value={form.brand} onChange={set('brand')} placeholder="e.g. Nozor" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
+              <select className={input} value={form.categoryId} onChange={set('categoryId')}>
+                <option value="">— No category —</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Warranty</label>
+              <input className={input} value={form.warranty} onChange={set('warranty')} placeholder="e.g. 1 Year Replacement Warranty" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Price (৳)</label>
+              <input type="number" min="0" className={input} value={form.price} onChange={set('price')} />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Old price (৳) <span className="text-gray-400 font-normal">crossed out</span></label>
+              <input type="number" min="0" className={input} value={form.originalPrice} onChange={set('originalPrice')} />
+            </div>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+            <textarea rows={3} className={input} value={form.description} onChange={set('description')} />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Images <span className="text-gray-400 font-normal">(first one is the cover)</span></label>
+            <div className="flex flex-wrap gap-3">
+              {form.images.map((url, i) => (
+                <div key={url + i} className="relative">
+                  <img src={url} alt="" className="h-24 w-24 object-cover rounded-lg border border-gray-200" />
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, images: f.images.filter((_, j) => j !== i) }))}
+                    className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 text-xs"
+                    aria-label="Remove image"
+                  >×</button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={busy}
+                className="h-24 w-24 border-2 border-dashed border-gray-200 rounded-lg text-gray-400 text-xs hover:border-[#0A7E7E]/50 transition-colors"
+              >
+                {busy ? 'Uploading…' : '+ Add images'}
+              </button>
+            </div>
+            <input ref={fileRef} type="file" accept="image/*" multiple onChange={handleFiles} className="hidden" />
+          </div>
+
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={form.visible} onChange={(e) => setForm((f) => ({ ...f, visible: e.target.checked }))} />
+            Show this product on the website
+          </label>
+
+          {error && <p className="text-red-500 text-sm">{error}</p>}
+          <div className="flex gap-3">
+            <button type="submit" disabled={busy} className={primaryBtn}>{editingId ? 'Save Changes' : 'Add Product'}</button>
+            {editingId && <button type="button" onClick={reset} className={ghostBtn}>Cancel</button>}
+          </div>
+        </form>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-bold text-gray-900 mb-4">All Products</h2>
+        {products.length === 0 ? (
+          <div className={`${card} text-center text-gray-400 text-sm`}>No products yet.</div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {products.map((p) => (
+              <div key={p.id} className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm flex flex-col">
+                {p.images[0] ? <img src={p.images[0]} alt={p.name} className="w-full h-40 object-cover" /> : <div className="h-40 bg-slate-100" />}
+                <div className="p-4 flex-1 flex flex-col">
+                  <p className="font-semibold text-gray-900 text-sm">{p.name}</p>
+                  <p className="text-xs text-gray-500 mb-1">
+                    {categories.find((c) => c.id === p.categoryId)?.name || 'No category'}
+                    {!p.visible && <span className="ml-2 text-orange-600">• Hidden</span>}
+                  </p>
+                  <p className="text-[#0A7E7E] font-bold mb-3">৳{p.price.toLocaleString()}</p>
+                  <div className="mt-auto flex gap-2">
+                    <button onClick={() => startEdit(p)} className={`${ghostBtn} flex-1`}>Edit</button>
+                    <button onClick={() => remove(p)} className="px-4 py-2 rounded-lg text-sm text-red-600 border border-red-100 hover:bg-red-50">Delete</button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+/* ---------------- Categories ---------------- */
+
+function CategoriesTab({ categories, products, reload }: { categories: Category[]; products: Product[]; reload: () => Promise<void> }) {
+  const [name, setName] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      if (editingId) await api('/api/categories', 'PUT', { id: editingId, name });
+      else await api('/api/categories', 'POST', { name });
+      setName('');
+      setEditingId(null);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed');
+    }
+  }
+
+  async function remove(c: Category) {
+    setError('');
+    if (!confirm(`Delete category "${c.name}"?`)) return;
+    try {
+      await api('/api/categories', 'DELETE', { id: c.id });
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed');
+    }
+  }
+
+  return (
+    <section className={card}>
+      <h2 className="text-lg font-bold text-gray-900 mb-2">Categories</h2>
+      <p className="text-sm text-gray-500 mb-5">Use categories for brands or types, e.g. Motolock, Nozor. Visitors can filter products by category.</p>
+      <form onSubmit={submit} className="flex gap-3 mb-4">
+        <input className={input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Category name" required />
+        <button className={primaryBtn}>{editingId ? 'Save' : 'Add'}</button>
+        {editingId && <button type="button" onClick={() => { setEditingId(null); setName(''); }} className={ghostBtn}>Cancel</button>}
+      </form>
+      {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
+      <ul className="divide-y divide-gray-100">
+        {categories.map((c) => (
+          <li key={c.id} className="flex items-center justify-between py-3 text-sm">
+            <span className="text-gray-900 font-medium">
+              {c.name} <span className="text-gray-400 font-normal">({products.filter((p) => p.categoryId === c.id).length} products)</span>
+            </span>
+            <span className="flex gap-2">
+              <button onClick={() => { setEditingId(c.id); setName(c.name); }} className={ghostBtn}>Edit</button>
+              <button onClick={() => remove(c)} className="px-4 py-2 rounded-lg text-sm text-red-600 border border-red-100 hover:bg-red-50">Delete</button>
+            </span>
+          </li>
+        ))}
+        {categories.length === 0 && <li className="py-6 text-center text-gray-400 text-sm">No categories yet.</li>}
+      </ul>
+    </section>
+  );
+}
+
+/* ---------------- Videos ---------------- */
+
+function VideosTab({ videos, reload }: { videos: Video[]; reload: () => Promise<void> }) {
+  const [title, setTitle] = useState('');
+  const [url, setUrl] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      if (editingId) await api('/api/videos', 'PUT', { id: editingId, title, youtubeUrl: url });
+      else await api('/api/videos', 'POST', { title, youtubeUrl: url });
+      setTitle('');
+      setUrl('');
+      setEditingId(null);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed');
+    }
+  }
+
+  async function remove(v: Video) {
+    if (!confirm('Delete this video?')) return;
+    await api('/api/videos', 'DELETE', { id: v.id });
+    await reload();
+  }
+
+  return (
+    <>
+      <section className={card}>
+        <h2 className="text-lg font-bold text-gray-900 mb-6">{editingId ? 'Edit Video' : 'Add YouTube Video'}</h2>
+        <form onSubmit={submit} className="space-y-4">
+          <input className={input} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title (optional)" />
+          <input className={input} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=…" required />
+          {error && <p className="text-red-500 text-sm">{error}</p>}
+          <div className="flex gap-3">
+            <button className={primaryBtn}>{editingId ? 'Save Changes' : 'Add Video'}</button>
+            {editingId && <button type="button" onClick={() => { setEditingId(null); setTitle(''); setUrl(''); }} className={ghostBtn}>Cancel</button>}
+          </div>
+        </form>
+      </section>
+
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        {videos.map((v) => {
+          const id = getYouTubeId(v.youtubeUrl);
+          return (
+            <div key={v.id} className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm">
+              {id && <img src={`https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" className="w-full h-40 object-cover" />}
+              <div className="p-4">
+                <p className="font-semibold text-gray-900 text-sm truncate mb-3">{v.title || 'Untitled video'}</p>
+                <div className="flex gap-2">
+                  <button onClick={() => { setEditingId(v.id); setTitle(v.title); setUrl(v.youtubeUrl); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className={`${ghostBtn} flex-1`}>Edit</button>
+                  <button onClick={() => remove(v)} className="px-4 py-2 rounded-lg text-sm text-red-600 border border-red-100 hover:bg-red-50">Delete</button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        {videos.length === 0 && <div className={`${card} text-center text-gray-400 text-sm col-span-full`}>No videos yet.</div>}
+      </section>
+    </>
   );
 }
